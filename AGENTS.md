@@ -1,7 +1,7 @@
 # Tooling notes
 - Arch installs the toolkit under `/opt/cuda`; add `/opt/cuda/bin` to PATH
   or CMake "Could not find nvcc".
-- llama.cpp v0.7.0 `llama-server` needs its full `build/bin/` (companion
+- llama.cpp v1.2.0 `llama-server` needs its full `build/bin/` (companion
   `libllama*.so`) plus `libcudart.so.13` / `libcublas*` from the toolkit —
   it does not bundle them. Host `libcuda.so.1` arrives only with
   `--gpus`.
@@ -18,46 +18,47 @@
   non-root containers that needs `--group-add <render-gid>`
   (`SLM_GROUP_ADD` in the scripts, `group_add` in compose); find the gid
   with `stat -c %g /dev/dri/renderD128`.
-- llama.cpp v0.7.0 native env options (`LLAMA_ARG_*`, e.g.
+- llama.cpp v1.2.0 native env options (`LLAMA_ARG_*`, e.g.
   `LLAMA_ARG_CPU_MOE` / `LLAMA_ARG_N_CPU_MOE` / `LLAMA_ARG_OVERRIDE_TENSOR`)
-  are parsed before CLI flags (CLI wins). Correction (2026-11-02): compose
-  `VAR:` null keys land in the container as EMPTY strings always (visible in
-  `docker inspect` Config.Env), and v0.7.0 tolerates empty `LLAMA_ARG_*`
-  values — the primary has run with an empty `LLAMA_ARG_N_CPU_MOE` since
-  Oct 25 without a crash. The old "crash on set-but-empty" claim did not
-  reproduce on v0.7.0; passing non-empty values only remains good hygiene.
-- llama.cpp v0.7.0: `--mlock` is gone — pinning is a `--load-mode` value
-  (`-lm auto|none|mmap|mlock|mmap+mlock`). With CPU tensor overrides
-  (`--cpu-moe` / `--n-cpu-moe`) plain `mlock` (no-mmap mode) SEGFAULTS at
-  load (`llama-mmap.cpp GGML_ASSERT(addr) failed`): the overrides path
-  assumes a mapping exists — use `mmap+mlock`, which locks the whole file
-  mapping (VmLck ≈ file size, including pages of tensors also resident on
-  the GPU). Docker's default memlock ulimit (8 MiB) must be raised first:
-  compose `ulimits: memlock: -1`. `--n-cpu-moe N` with N ≥ layer count is
-  just "all layers" (Qwen3.6-35B-A3B: block_count 40 → 48 ≡ 999). Deployed
-  on this host (8 GB Vega): `-ot` first-5 pinning
+  are parsed before CLI flags (CLI wins). Compose `VAR:` null keys are
+  omitted from the container env when the host variable is unset (verified
+  with `docker compose run --entrypoint /usr/bin/env`; `config` shows null).
+  A set-but-EMPTY value (`-e LLAMA_ARG_N_CPU_MOE=`, `.env` line `VAR=` or
+  exported empty) fails fast in both v0.7.0 and v1.2.0 (`stoi` / invalid
+  value) — pass non-empty values only.
+- llama.cpp v1.2.0: `--mlock` is gone — pinning is a `--load-mode` value
+  (`-lm auto|none|mmap|mlock|mmap+mlock|dio`). `mmap+mlock` locks the whole
+  file mapping (VmLck ≈ file size, including pages of tensors also resident
+  on the GPU); plain `mlock` (no-mmap mode) segfaulted with CPU overrides
+  on v0.7.0 (`llama-mmap.cpp GGML_ASSERT(addr) failed`) — re-checked on
+  v1.2.0 with a tensor override to CPU, works, but `mmap+mlock` stays the
+  deployed mode. Docker's default memlock ulimit (8 MiB) must be raised
+  first: compose `ulimits: memlock: -1`. `--n-cpu-moe N` with N ≥ layer
+  count is just "all layers" (Qwen3.6-35B-A3B: block_count 40 → 48 ≡ 999).
+  Deployed on this host (8 GB Vega): `-ot` first-5 pinning
   (`LLAMA_ARG_OVERRIDE_TENSOR=blk.[0-4].ffn_.*_exps=Vulkan0,exps=CPU`,
   0.93 GiB free) → gen 20.7 vs 18.6 tok/s, pp 215 vs 190 tok/s;
   ≈ +0.4 tok/s gen (+5 pp) per moved layer (~0.46 GB VRAM each). Which
   layers to pin is a wash — every token routes through all layers (8/256
   experts each) and mlock keeps all pages resident; measured first-4 ≡
-  last-4 within noise. v0.7.0 `-ot` GPU buffer name on Vulkan is
+  last-4 within noise. v1.2.0 `-ot` GPU buffer name on Vulkan is still
   `Vulkan0` (exact match; a wrong name fails the load listing "Available
   buffer types") — the pre-fix README said `VULKAN0`.
-- llama.cpp v0.7.0 flash-attn / KV cache: `-fa/--flash-attn` takes an
+- llama.cpp v1.2.0 flash-attn / KV cache: `-fa/--flash-attn` takes an
   optional `on|off|auto` (default `auto`; native env
   `LLAMA_ARG_FLASH_ATTN`), `-ctk/-ctv` = `LLAMA_ARG_CACHE_TYPE_K/V`
-  (allowed: f32 f16 bf16 q8_0 q4_0 q4_1 iq4_nl q5_0 q5_1). Quantized V
+  (allowed: f32 f16 bf16 f8_e4m3 q8_0 q4_0 q4_1 iq4_nl q5_0 q5_1). Quantized V
   cache requires FA on — `SLM_KV_QUANT` wraps the exact trio
   (`--flash-attn on -ctk/-ctv <type>`) in `docker/entrypoint.sh`.
-- llama.cpp v0.7.0 server slots/cache endpoints and ACTIVE defaults (verified
-  2026-11-02 against vendored sources in `.tmp/` + live HAL8999): the slots
-  endpoint is `GET /slots` — `/v1/slots` 404s (older docs/AGENTS entries said
-  /v1/slots); `GET /metrics` 501s without `--metrics` (the endpoint is
-  compiled in — the 501 is a runtime gate, "Start it with --metrics"; our
-  entrypoint passes `--metrics` on every service since 2026-11-02; behind
-  the API key when one is set, only /health is public). Slot fields use `id`/`is_processing`/
-  `n_prompt_tokens` (not `id_slot`). Unset-but-active flags on our servers:
+- llama.cpp v1.2.0 server slots/cache endpoints and ACTIVE defaults (verified
+  2026-11-02 on v0.7.0 + re-verified 2026-12-20 on v1.2.0 source/local Vulkan):
+  the slots endpoint is `GET /slots` — `/v1/slots` 404s (older docs/AGENTS
+  entries said /v1/slots); `GET /metrics` 501s without `--metrics` (the
+  endpoint is compiled in — the 501 is a runtime gate, "Start it with
+  --metrics"; our entrypoint passes `--metrics` on every service since
+  2026-11-02; behind the API key when one is set, only /health is public).
+  Slot fields use `id`/`is_processing`/`n_prompt_tokens` (not `id_slot`;
+  idle entries omit the processing fields). Unset-but-active flags on our servers:
   `--slot-prompt-similarity 0.1` (LCP-based idle-slot pick; miss → LRU path
   which force-saves the slot state into the RAM prompt cache = a full
   VRAM↔RAM copy even when restoring the slot's own state),
@@ -69,12 +70,15 @@
   picks the slot with f_keep≈1 and launch-time LCP prefills only the new
   suffix (observed live: 560-token prefill on a 9.9k-token slot). Prompt-cache
   internals log only at `-lv 4` (trace; default 3).
-- llama.cpp v0.7.0 behavior changes (checked against our setup): the server
-  default port changed 8080 → 9931 (no impact — entrypoint always passes
-  `--port`); `--jinja` is now default-enabled (the entrypoint's explicit
-  `--jinja` is redundant but still accepted); new `--moe-cache-mib N` —
-  GPU LRU cache for MoE experts kept in host memory (#29887, see the watch
-  list below; verified working with `exps=CPU` on granite-4.0-h-tiny).
+- llama.cpp v1.2.0 behavior changes (checked against our setup): the server
+  default port is 9931 (no impact — entrypoint always passes `--port`);
+  `--jinja` is default-enabled (the entrypoint's explicit `--jinja` is
+  redundant but still accepted); `--moe-cache-mib N` (MoE expert GPU cache)
+  errors on dense models ("MoE cache requires a MoE model"); new
+  `--moe-cache-cpu-share F`, `--load-mode dio` and `f8_e4m3` KV type;
+  `/etc/llama.cpp/config.ini` and user config are read before env/CLI
+  (absent in our image: HOME=/data/cache); default server log output is
+  much terser than v0.7.0 (`-lv 4` restores detail).
 - Compose 5.x: profiled services resolve via `docker compose config <service>`
   (positional); `--profile` flag no longer exists on `config`. Same for
   `down`/`stop`: with every service under a profile, plain `docker compose
@@ -106,7 +110,7 @@
 - Vision (mmproj): opt-in via `SLM_MMPROJ` — unset (the default) makes the
   entrypoint pass `--no-mmproj` so nothing is downloaded or loaded even for
   vision-capable repos; `auto` restores llama.cpp's `--mmproj-auto`. With
-  `-hf`, llama.cpp v0.6.0 selects the projector via `find_best_sibling` —
+  `-hf`, llama.cpp v1.2.0 selects the projector via `find_best_sibling` —
   closest quant to the tag, first file wins ties; for unsloth Qwen3-VL repos
   that is `mmproj-BF16.gguf` (Q4_K_M tag → 16-bit tie BF16/F16), and only
   that file is downloaded. `--mmproj-auto` is a no-op for `-m` models (the
@@ -135,7 +139,10 @@
   `-ot` pinning stays the deployment config (currently first-5). A cache
   wins only with a
   small expert working set (narrow-domain load), a bigger VRAM budget, or
-  lower-entropy routing — re-test if the workload changes. (Plausible
+  lower-entropy routing — re-test if the workload changes. (v1.2.0 reworked
+  the cache further: class-LRU/SLRU, `--moe-cache-cpu-share`, in-graph
+  lookup/scratch reuse — the 2026-10-20 bench predates all of that.)
+  (Plausible
   near-term flip: newer model generations with deliberately concentrated
   routing shrink the expert working set — the win condition is
   working-set size vs cache budget, i.e. LRU locality, not model size.)

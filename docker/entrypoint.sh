@@ -53,9 +53,9 @@ args=(
   --parallel "${PARALLEL}"
   --n-gpu-layers "${NGL}"
   --jinja
-  # Prometheus /metrics endpoint, always on (v0.7.0 gates it behind this
-  # flag at runtime). Guarded by the API key when one is set: only /health
-  # is public.
+  # Prometheus /metrics endpoint, always on (llama-server gates it behind
+  # this flag at runtime). Guarded by the API key when one is set: only
+  # /health is public.
   --metrics
 )
 

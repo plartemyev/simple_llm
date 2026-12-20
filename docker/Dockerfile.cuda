@@ -39,7 +39,7 @@ ENV PATH="/opt/cuda/bin:${PATH}"
 ARG CUDA_ARCH=86
 
 # --- llama.cpp -----------------------------------------------------------------
-ARG LLAMA_CPP_REF=v0.7.0
+ARG LLAMA_CPP_REF=v1.2.0
 
 RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" https://github.com/ggml-org/llama.cpp /src/llama.cpp \
  && cmake -S /src/llama.cpp -B /src/llama.cpp/build \

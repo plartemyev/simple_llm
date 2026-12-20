@@ -508,7 +508,7 @@ reaches the container through `secrets.env` (forwarded wholesale — see
 
 ### RAM pinning (mlock)
 
-llama.cpp v0.7.0 has no `--mlock` flag; pinning is a `--load-mode` value.
+llama.cpp v1.2.0 has no `--mlock` flag; pinning is a `--load-mode` value.
 To keep the kernel from evicting a model's weight pages under memory
 pressure (deterministic latency at the cost of non-reclaimable RAM), pass
 `--load-mode mmap+mlock` — e.g. `SLM_EXTRA_ARGS="--load-mode mmap+mlock"` —
@@ -532,8 +532,8 @@ evicts but may swap out under real pressure.
 `SLM_KV_QUANT=q8_0` (scripts and compose) stores the K and V caches in the
 given GGUF type and turns flash attention on with it (quantized V cache
 requires FA) — it expands to `--flash-attn on --cache-type-k q8_0
---cache-type-v q8_0`. Allowed types (default `f16`): `f32 f16 bf16 q8_0
-q4_0 q4_1 iq4_nl q5_0 q5_1`; `q8_0` halves KV VRAM vs `f16`. Flash
+--cache-type-v q8_0`. Allowed types (default `f16`): `f32 f16 bf16
+f8_e4m3 q8_0 q4_0 q4_1 iq4_nl q5_0 q5_1`; `q8_0` halves KV VRAM vs `f16`. Flash
 attention alone (cache stays `f16`): `SLM_EXTRA_ARGS="--flash-attn on"`.
 
 ## Call profiles
